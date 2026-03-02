@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>URL Manager</title>
+
+<style>
+:root{
+  --bg:#f5f7fb;
+  --card:#ffffff;
+  --border:#e5e7eb;
+  --primary:#4f46e5;
+  --text:#111827;
+  --muted:#6b7280;
+}
+
+/* Dark theme variables */
+body.dark{
+  --bg:#0f172a;
+  --card:#1e293b;
+  --border:#334155;
+  --primary:#6366f1;
+  --text:#e5e7eb;
+  --muted:#94a3b8;
+}
+
+/* Smooth theme transition */
+body,
+.sidebar,
+.card,
+.tree-item,
+input,
+textarea,
+button,
+.toast{
+  transition:
+    background-color .35s ease,
+    color .35s ease,
+    border-color .35s ease,
+    box-shadow .35s ease;
+}
+
+*{box-sizing:border-box;font-family:system-ui;}
+
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+  display:flex;
+  height:100vh;
+}
+
+/* Wider sidebar */
+.sidebar{
+  width:460px;
+  min-width:420px;
+  background:var(--card);
+  border-right:1px solid var(--border);
+  display:flex;
+  flex-direction:column;
+}
+
+.header{
+  padding:12px;
+  border-bottom:1px solid var(--border);
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+
+input[type="search"]{
+  width:100%;
+  padding:8px;
+  border:1px solid var(--border);
+  border-radius:6px;
+  background:var(--card);
+  color:var(--text);
+}
+
+button{
+  border:none;
+  background:var(--primary);
+  color:#fff;
+  padding:6px 10px;
+  border-radius:6px;
+  cursor:pointer;
+  font-size:12px;
+}
+button.secondary{
+  background:var(--border);
+  color:var(--text);
+}
+button.danger{background:#ef4444;}
+
+.tree{
+  flex:1;
+  overflow:auto;
+  padding:10px;
+}
+
+.tree-item{
+  padding:6px;
+  border-radius:6px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  cursor:pointer;
+}
+.tree-item:hover{background:rgba(0,0,0,0.05);}
+
+.children{
+  margin-left:14px;
+  border-left:1px dashed var(--border);
+  padding-left:6px;
+}
+
+.folder::before{content:"📁 ";}
+.link::before{content:"🔗 ";}
+
+.drag-over{background:#e0e7ff;}
+
+.main{
+  flex:1;
+  padding:24px;
+  overflow:auto;
+}
+
+.card{
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:16px;
+  max-width:600px;
+}
+
+input,textarea{
+  width:100%;
+  padding:8px;
+  margin-bottom:10px;
+  border:1px solid var(--border);
+  border-radius:6px;
+  background:var(--card);
+  color:var(--text);
+}
+
+label{
+  font-size:12px;
+  color:var(--muted);
+}
+
+.empty{
+  color:var(--muted);
+  margin-top:40px;
+}
+
+/* Large notification */
+.toast{
+  position:fixed;
+  top:20px;
+  right:20px;
+  background:var(--card);
+  color:var(--text);
+  padding:16px 20px;
+  border-radius:12px;
+  border:1px solid var(--border);
+  border-left:6px solid var(--primary);
+  box-shadow:0 10px 25px rgba(0,0,0,0.2);
+  font-size:15px;
+  font-weight:600;
+  min-width:280px;
+  opacity:0;
+  transform:translateY(-10px);
+  transition:.3s;
+  z-index:9999;
+}
+.toast.show{
+  opacity:1;
+  transform:translateY(0);
+}
+
+/* Theme toggle animation overlay */
+.theme-fade{
+  position:fixed;
+  inset:0;
+  background:var(--bg);
+  opacity:0;
+  pointer-events:none;
+  transition:opacity .35s ease;
+  z-index:9998;
+}
+.theme-fade.active{
+  opacity:.35;
+}
+</style>
+</head>
+<body>
+
+<div class="theme-fade" id="themeFade"></div>
+
+<div class="sidebar">
+  <div class="header">
+    <input id="search" type="search" placeholder="Search by name">
+    <button onclick="createFolder()">+Folder</button>
+    <button onclick="createLink()">+Link</button>
+    <button class="secondary" onclick="exportData()">Export</button>
+    <button class="secondary" onclick="document.getElementById('importFile').click()">Import</button>
+    <button class="secondary" onclick="toggleDark()">Dark</button>
+    <input id="importFile" type="file" hidden>
+  </div>
+  <div id="tree" class="tree"></div>
+</div>
+
+<div class="main">
+  <div id="editor" class="empty">Select or create an item</div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const STORAGE_KEY="url_manager_data";
+let data=JSON.parse(localStorage.getItem(STORAGE_KEY))||{
+  id:"root",type:"folder",name:"Root",collapsed:false,children:[]
+};
+let searchTerm="";
+
+/* Load theme */
+if(localStorage.getItem("theme")==="dark"){
+  document.body.classList.add("dark");
+}
+
+/* Animated dark mode toggle */
+function toggleDark(){
+  const fade=document.getElementById("themeFade");
+  fade.classList.add("active");
+
+  setTimeout(()=>{
+    document.body.classList.toggle("dark");
+    localStorage.setItem("theme",
+      document.body.classList.contains("dark")?"dark":"light"
+    );
+  },120);
+
+  setTimeout(()=>{
+    fade.classList.remove("active");
+  },400);
+}
+
+/* Utils */
+function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(data));}
+function uuid(){return "id_"+Math.random().toString(36).substr(2,9);}
+function notify(msg){
+  const t=document.getElementById("toast");
+  t.textContent=msg;
+  t.classList.add("show");
+  setTimeout(()=>t.classList.remove("show"),2200);
+}
+
+/* Find */
+function findItem(id,node=data,parent=null){
+  if(node.id===id) return {node,parent};
+  if(node.type==="folder"){
+    for(let c of node.children){
+      let r=findItem(id,c,node);
+      if(r) return r;
+    }
+  }
+  return null;
+}
+
+/* Prevent self-nesting */
+function isDescendant(parentNode,targetId){
+  if(parentNode.type!=="folder") return false;
+  for(let c of parentNode.children){
+    if(c.id===targetId) return true;
+    if(isDescendant(c,targetId)) return true;
+  }
+  return false;
+}
+
+/* Search */
+function matchesSearch(node){
+  if(!searchTerm) return true;
+  if(node.name.toLowerCase().includes(searchTerm)) return true;
+  if(node.type==="folder"){
+    return node.children.some(matchesSearch);
+  }
+  return false;
+}
+
+/* Render */
+function renderTree(){
+  const container=document.getElementById("tree");
+  container.innerHTML="";
+  container.appendChild(renderNode(data));
+}
+
+function renderNode(node){
+  if(!matchesSearch(node)) return document.createElement("div");
+
+  const wrapper=document.createElement("div");
+  const item=document.createElement("div");
+  item.className="tree-item "+(node.type==="folder"?"folder":"link");
+  item.draggable=node.id!=="root";
+
+  const left=document.createElement("span");
+  left.textContent=node.name;
+
+  if(node.type==="folder"){
+    left.onclick=(e)=>{
+      e.stopPropagation();
+      node.collapsed=!node.collapsed;
+      save();
+      renderTree();
+    };
+  }
+
+  const actions=document.createElement("span");
+  if(node.id!=="root"){
+    actions.innerHTML=`
+      <button onclick="editItem('${node.id}')">Edit</button>
+      <button class="danger" onclick="deleteItem('${node.id}')">X</button>
+    `;
+  }
+
+  item.appendChild(left);
+  item.appendChild(actions);
+
+  item.onclick=(e)=>{
+    if(e.target.tagName==="BUTTON") return;
+    editItem(node.id);
+  };
+
+  item.addEventListener("dragstart",e=>{
+    e.dataTransfer.setData("id",node.id);
+  });
+
+  item.addEventListener("dragover",e=>{
+    if(node.type==="folder"){
+      e.preventDefault();
+      item.classList.add("drag-over");
+    }
+  });
+
+  item.addEventListener("dragleave",()=>item.classList.remove("drag-over"));
+
+  item.addEventListener("drop",e=>{
+    e.preventDefault();
+    item.classList.remove("drag-over");
+    moveItem(e.dataTransfer.getData("id"),node.id);
+  });
+
+  wrapper.appendChild(item);
+
+  if(node.type==="folder" && !node.collapsed){
+    const children=document.createElement("div");
+    children.className="children";
+    node.children.forEach(c=>children.appendChild(renderNode(c)));
+    wrapper.appendChild(children);
+  }
+
+  return wrapper;
+}
+
+/* Move */
+function moveItem(id,targetFolderId){
+  if(id===targetFolderId) return;
+  const src=findItem(id);
+  const target=findItem(targetFolderId);
+  if(!src||!target||target.node.type!=="folder") return;
+
+  if(src.node.type==="folder" && isDescendant(src.node,targetFolderId)){
+    notify("Invalid move");
+    return;
+  }
+
+  src.parent.children=src.parent.children.filter(c=>c.id!==id);
+  target.node.children.push(src.node);
+
+  save();renderTree();notify("Moved");
+}
+
+/* CRUD */
+function createFolder(){
+  data.children.push({id:uuid(),type:"folder",name:"New Folder",collapsed:false,children:[]});
+  save();renderTree();notify("Folder created");
+}
+function createLink(){
+  data.children.push({id:uuid(),type:"link",name:"New Link",url:"",description:""});
+  save();renderTree();notify("Link created");
+}
+function deleteItem(id){
+  const r=findItem(id);
+  if(!r||!r.parent) return;
+  r.parent.children=r.parent.children.filter(c=>c.id!==id);
+  document.getElementById("editor").innerHTML='<div class="empty">Select item</div>';
+  save();renderTree();notify("Deleted");
+}
+
+function editItem(id){
+  const r=findItem(id);
+  if(!r) return;
+  const n=r.node;
+  const ed=document.getElementById("editor");
+
+  if(n.type==="folder"){
+    ed.innerHTML=`
+    <div class="card">
+      <label>Name</label>
+      <input id="name" value="${n.name}">
+      <button onclick="updateFolder('${n.id}')">Save</button>
+    </div>`;
+  }else{
+    ed.innerHTML=`
+    <div class="card">
+      <label>Name</label>
+      <input id="name" value="${n.name}">
+      <label>URL</label>
+      <input id="url" value="${n.url}">
+      <label>Description</label>
+      <textarea id="desc">${n.description}</textarea>
+      <button onclick="updateLink('${n.id}')">Save</button>
+      <button class="secondary" onclick="openCurrentUrl()">Open</button>
+    </div>`;
+  }
+}
+
+function updateFolder(id){
+  const r=findItem(id);
+  r.node.name=document.getElementById("name").value;
+  save();renderTree();notify("Folder updated");
+}
+function updateLink(id){
+  const r=findItem(id);
+  r.node.name=document.getElementById("name").value;
+  r.node.url=document.getElementById("url").value;
+  r.node.description=document.getElementById("desc").value;
+  save();renderTree();notify("Link updated");
+}
+
+/* Open latest URL */
+function openCurrentUrl(){
+  const input=document.getElementById("url");
+  if(!input) return;
+  let url=input.value.trim();
+  if(!url) return;
+  if(!url.startsWith("http://") && !url.startsWith("https://")){
+    url="https://"+url;
+  }
+  window.open(url,"_blank");
+}
+
+/* Search */
+document.getElementById("search").addEventListener("input",e=>{
+  searchTerm=e.target.value.toLowerCase();
+  renderTree();
+});
+
+/* Backup */
+function exportData(){
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="url_backup.json";
+  a.click();
+  notify("Exported");
+}
+document.getElementById("importFile").addEventListener("change",e=>{
+  const file=e.target.files[0];
+  if(!file) return;
+  const reader=new FileReader();
+  reader.onload=ev=>{
+    try{
+      data=JSON.parse(ev.target.result);
+      save();renderTree();notify("Imported");
+    }catch{
+      notify("Invalid file");
+    }
+  };
+  reader.readAsText(file);
+});
+
+renderTree();
+</script>
+</body>
+</html>
